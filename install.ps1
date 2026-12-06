@@ -28,10 +28,10 @@ function Backup-File($path) {
   }
 }
 
-function Test-Python310($exePath) {
+function Test-Python311($exePath) {
   if (-not $exePath -or -not (Test-Path $exePath)) { return $false }
   try {
-    & $exePath -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" *> $null
+    & $exePath -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" *> $null
     return ($LASTEXITCODE -eq 0)
   } catch {
     return $false
@@ -64,31 +64,29 @@ function Test-CommandUsesPath($cmdLine, $expectedPath) {
   return ($cmdLine.IndexOf($expectedPath, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
 
-# 1. Python 3.10+ (stdlib only, no pip packages required)
+# 1. Python 3.11+ (stdlib only, no pip packages required)
 $py = $null
 $pyCandidates = @(
   "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe",
   "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
   "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
   "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
-  "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe",
   "$env:ProgramFiles\Python314\python.exe",
   "$env:ProgramFiles\Python313\python.exe",
   "$env:ProgramFiles\Python312\python.exe",
-  "$env:ProgramFiles\Python311\python.exe",
-  "$env:ProgramFiles\Python310\python.exe"
+  "$env:ProgramFiles\Python311\python.exe"
 )
 foreach ($c in $pyCandidates) {
-  if (Test-Python310 $c) { $py = $c; break }
+  if (Test-Python311 $c) { $py = $c; break }
 }
 if (-not $py) {
   $found = Get-Command python -ErrorAction SilentlyContinue
-  if ($found -and $found.Source -notmatch 'WindowsApps' -and (Test-Python310 $found.Source)) {
+  if ($found -and $found.Source -notmatch 'WindowsApps' -and (Test-Python311 $found.Source)) {
     $py = $found.Source
   }
 }
 if (-not $py) {
-  Write-Host 'Python 3.10 or newer is required. Install it from https://www.python.org/downloads/windows/ and rerun.'
+  Write-Host 'Python 3.11 or newer is required. Install it from https://www.python.org/downloads/windows/ and rerun.'
   exit 1
 }
 $pyw = Join-Path (Split-Path $py) 'pythonw.exe'

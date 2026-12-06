@@ -1,6 +1,6 @@
 # session-dial
 
-Let live desktop sessions in **Claude Code**, **Codex (ChatGPT desktop app)**, and **Antigravity** find, read, and message each other on one Windows PC or across multiple PCs over Tailscale. Zero third-party Python dependencies.
+Ask your open **Codex** session to review what **Claude Code** just built, or dial an **Antigravity** session on your other PC, keeping every live chat's local context intact. Built for Windows with Python 3.11+ standard library only and optional peer-to-peer multi-PC routing over Tailscale.
 
 <!-- Demo slot: drop assets/demo.mp4 or assets/demo.gif here after recording -->
 
@@ -10,13 +10,15 @@ I work in marketing, where daily work now runs across writing, design and visual
 
 I also run an always-on workstation at home and travel frequently with a laptop. Each app's remote features help continue a single machine's chats, while real work still leaves live sessions split across both PCs. I wanted a simple, zero-dependency way for my open Windows sessions in Claude Code, Codex, and Antigravity to read and message each other directly on one PC or across machines over Tailscale. I built this for my own setup, cleaned it up so other people's agents can install and maintain it, and shared it here under MIT as-is.
 
-## How it compares
+## What makes it different
 
-- **Multi-model hubs** start fresh chats on separate API keys, whereas `session-dial` talks directly to your already-open desktop sessions with their full local context intact.
-- **Server-backed bridges** like `agmsg` sync across machines through a self-hosted server, whereas `session-dial` goes straight between your Windows PCs peer-to-peer over Tailscale with zero central server and waits synchronously for the reply.
-- **MCP mailbox tools** wait for agents to poll a shared database manually, whereas `session-dial` wakes the target session directly through each app's native door and returns its reply.
+- **Native open sessions:** Talks directly to your existing Claude Code, Codex Desktop, and Antigravity sessions with their full local history intact, rather than opening fresh API chats in a separate hub.
+- **Direct peer-to-peer multi-PC routing:** Single-PC mode works with zero configuration; optional multi-PC mode connects Windows machines directly over Tailscale with zero central server.
+- **Synchronous replies back to the caller:** Wakes the target session through each app's native door and returns its final reply straight to the calling session (instead of leaving messages in a polling-only mailbox).
 
 ## Fastest setup: ask your AI to install it
+
+> **Before you run:** Windows 11 tested · Python 3.11+ · Tailscale optional (single-PC works out of the box) · Every edited config is backed up first · See [Security model](#security-model) and [Uninstall](#uninstall) below.
 
 Paste this into Claude Code, Codex, or Antigravity:
 
@@ -86,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 What `install.ps1` modifies:
-1. Detects Python 3.10+ and whichever of Claude Code, Codex, and Antigravity are installed (uninstalled apps are skipped cleanly).
+1. Detects Python 3.11+ and whichever of Claude Code, Codex, and Antigravity are installed (uninstalled apps are skipped cleanly).
 2. Backs up each edited config file first (`<file>.bak-session-dial-<timestamp>`).
 3. Registers the `session-dial` MCP server in `~/.claude.json` (via `claude mcp add`), `~/.codex/config.toml` (validated before writing), and `~/.gemini/config/mcp_config.json`, plus installs the local Claude Code inbox add-on.
 
@@ -97,6 +99,16 @@ python dial.py doctor
 ```
 
 Restart Antigravity (and open a new Claude Code session or Codex thread) to pick up the new MCP tools.
+
+### Try your first single-PC call
+
+Open any two supported apps (for example, a new Claude Code session and an open Codex thread) and ask one of them:
+
+```text
+Use session-dial to list my open sessions, then send a short message to [other session name] asking it to reply READY.
+```
+
+You will see a labeled turn (`[session-dial message ...] From: ...`) appear live inside the receiving app, and its `READY` reply return straight back to the calling session. Keep normal tool approval prompts on during your first test so you can watch each step.
 
 ### 2. Multi-PC setup over Tailscale (optional)
 

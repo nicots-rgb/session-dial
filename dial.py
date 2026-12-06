@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """session-dial: find, read, and message live sessions across Claude Code (Code tab),
 Codex (ChatGPT desktop app), and Antigravity, on one Windows PC or across multiple PCs
-over Tailscale. Python 3.10+ standard library only.
+over Tailscale. Python 3.11+ standard library only.
 
 Modes:
   python dial.py mcp --app claude|codex|antigravity   MCP server over stdio; each tool call
