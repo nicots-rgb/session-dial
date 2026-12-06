@@ -179,6 +179,10 @@ Desktop AI apps update frequently and occasionally rename CLI flags or SQLite co
    - Run `tailscale serve --http=<port> off` (default `47810`, or whichever `port` you set in `peers.json`).
 6. Optionally delete `~/.session-dial` (runtime inbox, saved replies, and logs).
 
+## Directory listing
+
+`session-dial` is listed on [Glama](https://glama.ai/mcp/servers/nicots-rgb/session-dial) where you can browse the server listing and tools.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
