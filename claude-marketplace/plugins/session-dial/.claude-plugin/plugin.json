@@ -1,0 +1,6 @@
+{
+  "name": "session-dial",
+  "version": "1.0.0",
+  "description": "Lets other AI desktop sessions (Codex, Antigravity, or Claude Code on this PC or a peer PC) message this Claude Code session through session-dial and collect its reply.",
+  "license": "MIT"
+}

@@ -1,0 +1,18 @@
+# Local machine and tailnet config (keep personal IPs and hostnames private)
+peers.json
+
+# Config backups created by install.ps1
+*.bak*
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment and local runtime state
+.env
+.env.*
+.session-dial/
+*.log
+*.tmp
+*.lock

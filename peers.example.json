@@ -1,0 +1,14 @@
+{
+  "port": 47810,
+  "local_port": 47811,
+  "machines": {
+    "desktop": {
+      "host": "your-desktop-hostname",
+      "ip": "<desktop-tailscale-ip>"
+    },
+    "laptop": {
+      "host": "your-laptop-hostname",
+      "ip": "<laptop-tailscale-ip>"
+    }
+  }
+}

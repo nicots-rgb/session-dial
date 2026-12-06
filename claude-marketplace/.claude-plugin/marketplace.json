@@ -1,0 +1,13 @@
+{
+  "name": "session-dial-local",
+  "owner": {
+    "name": "session-dial"
+  },
+  "plugins": [
+    {
+      "name": "session-dial",
+      "source": "./plugins/session-dial",
+      "description": "Inbox add-on that lets session-dial deliver turns into live Claude Code sessions and return their replies"
+    }
+  ]
+}
