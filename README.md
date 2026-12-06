@@ -1,5 +1,7 @@
 # session-dial
 
+[![Tests](https://github.com/nicots-rgb/session-dial/actions/workflows/tests.yml/badge.svg)](https://github.com/nicots-rgb/session-dial/actions/workflows/tests.yml) [![nicots-rgb/session-dial MCP server](https://glama.ai/mcp/servers/nicots-rgb/session-dial/badges/score.svg)](https://glama.ai/mcp/servers/nicots-rgb/session-dial)
+
 Ask your open **Codex** session to review what **Claude Code** just built, or dial an **Antigravity** session on your other PC, keeping every live chat's local context intact. Built for Windows with Python 3.11+ standard library only and optional peer-to-peer multi-PC routing over Tailscale.
 
 https://github.com/user-attachments/assets/d73726ea-0cb9-4e07-8d4f-72009fb79446
