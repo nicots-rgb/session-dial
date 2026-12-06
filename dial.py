@@ -100,7 +100,7 @@ def load_config(path: str | None = None) -> dict:
     config: dict = {'port': DEFAULT_PORT, 'local_port': DEFAULT_LOCAL_PORT, 'machines': {}}
     if cfg_path and os.path.exists(cfg_path):
         try:
-            with open(cfg_path, encoding='utf-8') as f:
+            with open(cfg_path, encoding='utf-8-sig') as f:
                 loaded = json.load(f)
         except (OSError, ValueError) as e:
             raise BridgeError(f'Could not read config file {cfg_path}: {e}')
@@ -1925,7 +1925,7 @@ def doctor_checks(check_service: bool = False) -> dict:
         else:
             add('FAIL', 'Claude', '`claude agents --json` changed shape (no sessionId field); see HEAL.md')
         try:
-            with open(os.path.join(HOME, '.claude.json'), encoding='utf-8') as f:
+            with open(os.path.join(HOME, '.claude.json'), encoding='utf-8-sig') as f:
                 entry = (json.load(f).get('mcpServers') or {}).get('session-dial') or {}
         except (OSError, ValueError):
             entry = {}
@@ -1990,7 +1990,7 @@ def doctor_checks(check_service: bool = False) -> dict:
         add('OK' if flags else 'FAIL', 'Codex', '`codex queue` accepts --thread and --message' if flags
             else '`codex queue` changed its flags; see HEAL.md')
         try:
-            with open(os.path.join(HOME, '.codex', 'config.toml'), encoding='utf-8') as f:
+            with open(os.path.join(HOME, '.codex', 'config.toml'), encoding='utf-8-sig') as f:
                 toml = f.read()
         except OSError:
             toml = ''
@@ -2026,7 +2026,7 @@ def doctor_checks(check_service: bool = False) -> dict:
         except BridgeError:
             add('WARN', 'Antigravity', 'not running right now (messages to it fail until it is open)')
         try:
-            with open(os.path.join(HOME, '.gemini', 'config', 'mcp_config.json'), encoding='utf-8') as f:
+            with open(os.path.join(HOME, '.gemini', 'config', 'mcp_config.json'), encoding='utf-8-sig') as f:
                 entry = (json.load(f).get('mcpServers') or {}).get('session-dial') or {}
         except (OSError, ValueError):
             entry = {}
@@ -2168,7 +2168,7 @@ def main() -> None:
         try:
             existing = ''
             if os.path.exists(options.toml_path):
-                with open(options.toml_path, encoding='utf-8') as f:
+                with open(options.toml_path, encoding='utf-8-sig') as f:
                     existing = f.read()
             new_text, existed = update_codex_toml(existing, options.py_exe, options.dial_path)
             os.makedirs(os.path.dirname(os.path.abspath(options.toml_path)), exist_ok=True)

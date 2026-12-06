@@ -219,6 +219,13 @@ class TestSinglePCAndConfig(unittest.TestCase):
             self.assertEqual(cfg['port'], 47810)
             self.assertEqual(cfg['local_port'], 47811)
 
+            # PowerShell 5.1 Set-Content -Encoding UTF8 writes a UTF-8 BOM; load_config must accept it.
+            bom_peers = os.path.join(tmp, 'peers-bom.json')
+            with open(bom_peers, 'wb') as f:
+                f.write(b'\xef\xbb\xbf{"port": 47810, "local_port": 47811, "machines": {"desktop": {"host": "h1", "ip": "127.0.0.1"}}}')
+            cfg_bom = dial.load_config(bom_peers)
+            self.assertIn('desktop', cfg_bom['machines'])
+
     def test_single_pc_norm_machine_and_doctor_skips_uninstalled(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = os.path.join(tmp, 'home')
