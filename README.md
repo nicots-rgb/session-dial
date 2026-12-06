@@ -2,7 +2,7 @@
 
 Ask your open **Codex** session to review what **Claude Code** just built, or dial an **Antigravity** session on your other PC, keeping every live chat's local context intact. Built for Windows with Python 3.11+ standard library only and optional peer-to-peer multi-PC routing over Tailscale.
 
-<!-- Demo slot: drop assets/demo.mp4 or assets/demo.gif here after recording -->
+https://github.com/user-attachments/assets/d73726ea-0cb9-4e07-8d4f-72009fb79446
 
 ## Why I built this
 
