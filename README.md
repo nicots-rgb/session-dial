@@ -6,9 +6,9 @@ Ask your open **Codex** session to review what **Claude Code** just built, or di
 
 ## Why I built this
 
-I work in marketing, where daily work now runs across writing, design and visuals, and building my own internal tools with AI. Like a lot of people using AI seriously, I keep multiple subscriptions because each tool shines at different things. You start a project in one app, want another app to verify it, review it, or handle one specific piece, and end up stuck copy-pasting between tabs. I wished those live sessions could simply talk to each other, and now they can.
+I work in marketing, where my daily work involves writing, design and visuals, and building my own internal tools with AI. Like a lot of people using AI, I keep multiple subscriptions because each tool excels at different things. You start a project in one app and want another app to verify it, review it, or handle one specific piece. For the longest time I'd just copy-paste between tabs and apps. I wished those live sessions could simply talk to each other, and now they can.
 
-I also run an always-on workstation at home and travel frequently with a laptop. Each app's remote features help continue a single machine's chats, while real work still leaves live sessions split across both PCs. I wanted a simple, zero-dependency way for my open Windows sessions in Claude Code, Codex, and Antigravity to read and message each other directly on one PC or across machines over Tailscale. I built this for my own setup, cleaned it up so other people's agents can install and maintain it, and shared it here under MIT as-is.
+I also run an always-on workstation at home and travel frequently with a laptop. Each app's remote features help me continue my workstation chats, but I often start new sessions on my laptop since it has a stronger GPU for design work. I wanted a simple, zero-dependency way for my open Windows sessions in Claude Code, Codex, and Antigravity to read and message each other directly on one PC or across machines over Tailscale. I built this for my own setup, cleaned it up so other people's agents can install and maintain it, and shared it here under MIT as-is.
 
 ## What makes it different
 
