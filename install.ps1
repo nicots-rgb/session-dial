@@ -178,8 +178,40 @@ if (Test-Path $agRoot) {
   Add-Result 'SKIP' 'Antigravity: not installed on this PC'
 }
 
+# 4b. Hermes (optional, Windows native %LOCALAPPDATA%\hermes or ~/.hermes)
+$hermesCfg = $null
+$hermesCandidates = @(
+  (Join-Path $HomeDir 'AppData\Local\hermes\config.yaml'),
+  (Join-Path $HomeDir '.hermes\config.yaml')
+)
+foreach ($hc in $hermesCandidates) {
+  if (Test-Path $hc) { $hermesCfg = $hc; break }
+}
+if ($hermesCfg) {
+  $configuredApps += 1
+  try {
+    Backup-File $hermesCfg
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $hOut = & $py $dial configure-hermes $hermesCfg $py $dial 2>&1
+    $hCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($hCode -ne 0) {
+      Add-Result 'FAIL' "Hermes: $(($hOut | Out-String).Trim())"
+    } elseif (($hOut | Out-String).Trim() -eq 'updated') {
+      Add-Result 'OK' 'Hermes: connector config updated in config.yaml (preserved sibling MCP servers)'
+    } else {
+      Add-Result 'OK' 'Hermes: connector registered in config.yaml (reopen Hermes to load it)'
+    }
+  } catch {
+    Add-Result 'FAIL' "Hermes: $($_.Exception.Message)"
+  }
+} else {
+  Add-Result 'SKIP' 'Hermes: config.yaml not found on this PC'
+}
+
 if ($configuredApps -eq 0) {
-  Add-Result 'FAIL' 'Apps: none of Claude Code, Codex, or Antigravity were found on this PC'
+  Add-Result 'FAIL' 'Apps: none of Claude Code, Codex, Antigravity, or Hermes were found on this PC'
 }
 
 # 5. Multi-PC peer service and Tailscale (opt-in)

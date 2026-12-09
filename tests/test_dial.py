@@ -233,11 +233,12 @@ class TestSinglePCAndConfig(unittest.TestCase):
             os.makedirs(fake_home, exist_ok=True)
             with mock.patch.object(dial, 'HOME', fake_home), \
                  mock.patch.object(dial, 'DATA', fake_data), \
-                 mock.patch.object(dial, 'CONFIG', {'port': 47810, 'local_port': 47811, 'machines': {}}), \
+                 mock.patch.object(dial, 'CONFIG', {'port': 47810, 'local_port': 47811, 'machines': {}, 'hermes': {}}), \
                  mock.patch.object(dial, 'SELF', 'test-pc'), \
                  mock.patch.object(dial.ADAPTERS['claude'], 'is_installed', return_value=False), \
                  mock.patch.object(dial.ADAPTERS['codex'], 'is_installed', return_value=False), \
-                 mock.patch.object(dial.ADAPTERS['antigravity'], 'is_installed', return_value=False):
+                 mock.patch.object(dial.ADAPTERS['antigravity'], 'is_installed', return_value=False), \
+                 mock.patch.object(dial.ADAPTERS['hermes'], 'is_installed', return_value=False):
                 self.assertEqual(dial.norm_machine(None), 'test-pc')
                 self.assertEqual(dial.norm_machine('local'), 'test-pc')
                 with self.assertRaises(dial.BridgeError) as ctx:
@@ -253,6 +254,7 @@ class TestSinglePCAndConfig(unittest.TestCase):
                 self.assertIn(('SKIP', 'Claude'), levels)
                 self.assertIn(('SKIP', 'Codex'), levels)
                 self.assertIn(('SKIP', 'Antigravity'), levels)
+                self.assertIn(('SKIP', 'Hermes'), levels)
                 self.assertIn(('INFO', 'Service'), levels)
                 self.assertIn(('FAIL', 'Apps'), levels)
 
@@ -341,7 +343,8 @@ class TestSinglePCAndConfig(unittest.TestCase):
                         m['woken'] = True
                         return {'status': 'queued'}
 
-                dial.wait_for(FlipWakeAdapter(), msg, 0)
+                with mock.patch.dict(os.environ, {'SESSION_DIAL_NO_WATCHER': '1'}):
+                    dial.wait_for(FlipWakeAdapter(), msg, 0)
                 with open(dial.message_path(msg['id']), encoding='utf-8') as f:
                     on_disk = json.load(f)
                 self.assertEqual(on_disk.get('reply'), {'status': 'replied', 'reply': 'Final answer'})
@@ -455,7 +458,7 @@ class TestMCPStdioAndSQLite(unittest.TestCase):
             self.assertEqual(len(lines), 3, f'Unexpected stderr: {err}')
             self.assertEqual(lines[0]['result']['serverInfo']['name'], 'session-dial')
             tool_names = [t['name'] for t in lines[1]['result']['tools']]
-            self.assertEqual(tool_names, ['list_sessions', 'read_session', 'send_message', 'get_reply'])
+            self.assertEqual(tool_names, ['list_sessions', 'read_session', 'send_message', 'start_session', 'get_reply'])
             self.assertEqual(lines[2]['result'], {})
 
     def test_cli_call_accepts_utf8_bom_on_stdin(self):
@@ -671,6 +674,209 @@ class TestInstallerIdempotency(unittest.TestCase):
             self.assertIn('FAIL  Codex', out.stdout)
             with open(toml_path, encoding='utf-8') as f:
                 self.assertEqual(f.read(), broken)
+
+
+class TestV11Features(unittest.TestCase):
+    def test_expect_reply_false_uses_one_way_wrapper_and_skips_watcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent_texts: list[str] = []
+
+            class FakeAdapter:
+                app = 'claude'
+
+                def list_all(self):
+                    return [{'id': 'sess-a', 'name': 'Target', 'app': 'claude'}]
+
+                def send(self, record, text, msg):
+                    sent_texts.append(text)
+
+                def poll(self, msg):
+                    return {'status': 'queued'}
+
+            with mock.patch.object(dial, 'DATA', tmp), \
+                 mock.patch.object(dial, 'SELF', 'desktop'), \
+                 mock.patch.object(dial, 'ADAPTERS', {'claude': FakeAdapter()}), \
+                 mock.patch.object(dial, 'ensure_pending_watcher') as watcher:
+                res = dial.tool_send_message({
+                    'app': 'claude', 'session': 'sess-a', 'message': 'Heads-up only',
+                    'expect_reply': False, 'wait_seconds': 120,
+                })
+                self.assertFalse(res['expect_reply'])
+                self.assertEqual(res['status'], 'queued')
+                watcher.assert_not_called()
+                self.assertEqual(len(sent_texts), 1)
+                self.assertIn('One-way FYI', sent_texts[0])
+                # Sweep must ignore expect_reply=False messages
+                self.assertEqual(dial.sweep_pending_once(), 0)
+
+    def test_late_reply_auto_delivers_once_when_caller_not_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            delivered_notices: list[dict] = []
+
+            class TargetAdapter:
+                app = 'claude'
+                ready = False
+
+                def poll(self, msg):
+                    return {'status': 'replied', 'reply': 'Late thorough review'} if self.ready else {'status': 'delivered'}
+
+            class OriginAdapter:
+                app = 'antigravity'
+
+                def list_all(self):
+                    return [{'id': 'orig-1', 'name': 'Origin AG', 'app': 'antigravity'}]
+
+                def send(self, record, text, msg):
+                    delivered_notices.append({'record': record, 'text': text, 'msg': msg})
+
+                def poll(self, msg):
+                    return {'status': 'queued'}
+
+            target = TargetAdapter()
+            origin = OriginAdapter()
+            mid = 'desktop-aabbccddee'
+            receipt = {
+                'id': mid, 'marker': dial.MARKER_FORMAT.format(mid), 'app': 'claude', 'machine': 'desktop',
+                'session_id': 'claude-1', 'session_name': 'Reviewer', 'sent_at': dial.iso(time.time()),
+                'sent_ts': time.time(), 'expect_reply': True, 'is_late_reply': False,
+                'from_app': 'antigravity', 'from_machine': 'desktop', 'from_session': 'orig-1',
+                'caller_waiting': False, 'late_delivered': False,
+            }
+            with mock.patch.object(dial, 'DATA', tmp), \
+                 mock.patch.object(dial, 'SELF', 'desktop'), \
+                 mock.patch.object(dial, 'CONFIG', {'port': 47810, 'local_port': 47811, 'machines': {}, 'hermes': {}}), \
+                 mock.patch.object(dial, 'ADAPTERS', {'claude': target, 'antigravity': origin}):
+                dial.save_message(receipt)
+                # Not ready yet -> still pending, nothing delivered
+                self.assertEqual(dial.sweep_pending_once(), 1)
+                self.assertEqual(delivered_notices, [])
+
+                # Reply lands while caller_waiting=False -> auto-delivered once as one-way notice
+                target.ready = True
+                self.assertEqual(dial.sweep_pending_once(), 0)
+                self.assertEqual(len(delivered_notices), 1)
+                self.assertIn('[Late reply for desktop-aabbccddee]', delivered_notices[0]['text'])
+                self.assertIn('Late thorough review', delivered_notices[0]['text'])
+                self.assertTrue(delivered_notices[0]['msg']['is_late_reply'])
+                self.assertFalse(delivered_notices[0]['msg']['expect_reply'])
+
+                # Second sweep must NOT double-deliver
+                self.assertEqual(dial.sweep_pending_once(), 0)
+                self.assertEqual(len(delivered_notices), 1)
+
+                # Subsequent get_reply sees saved reply + already_delivered_async flag
+                fetched = dial.tool_get_reply({'message_id': mid, 'wait_seconds': 0})
+                self.assertEqual(fetched['reply'], 'Late thorough review')
+                self.assertTrue(fetched['already_delivered_async'])
+
+    def test_late_reply_not_injected_while_caller_still_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            delivered: list[dict] = []
+
+            class ReadyAdapter:
+                app = 'claude'
+
+                def poll(self, msg):
+                    return {'status': 'replied', 'reply': 'On time'}
+
+            mid = 'desktop-1111222233'
+            receipt = {
+                'id': mid, 'marker': dial.MARKER_FORMAT.format(mid), 'app': 'claude', 'machine': 'desktop',
+                'session_id': 'c-1', 'session_name': 'Reviewer', 'sent_at': dial.iso(time.time()),
+                'sent_ts': time.time(), 'expect_reply': True, 'is_late_reply': False,
+                'from_app': 'claude', 'from_machine': 'desktop', 'from_session': 'orig-2',
+                'caller_waiting': True, 'late_delivered': False,
+            }
+            with mock.patch.object(dial, 'DATA', tmp), \
+                 mock.patch.object(dial, 'SELF', 'desktop'), \
+                 mock.patch.object(dial, 'ADAPTERS', {'claude': ReadyAdapter()}), \
+                 mock.patch.object(dial, 'tool_send_message', side_effect=lambda a: delivered.append(a)):
+                dial.save_message(receipt)
+                self.assertEqual(dial.sweep_pending_once(), 0)
+                self.assertEqual(delivered, [])
+
+    def test_start_session_rate_cap_and_antigravity_user_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(dial, 'DATA', tmp), mock.patch.object(dial, 'SELF', 'desktop'):
+                for i in range(dial.MAX_STARTS_PER_HOUR):
+                    dial.reserve_start_slot('claude', f'desktop-{i:010x}')
+                with self.assertRaises(dial.BridgeError) as ctx:
+                    dial.reserve_start_slot('claude', 'desktop-fffffffffe')
+                self.assertIn('Start cap reached', str(ctx.exception))
+
+        # Antigravity new-conversation puts marker in USER_INPUT; allow_user_marker=True must match it
+        marker = '[session-dial message desktop-9999999999]'
+        rows = [
+            {'type': 'USER_INPUT', 'content': f'<USER_REQUEST>{marker} Hydrate now</USER_REQUEST>'},
+            {'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'content': 'Hydrated and ready.'},
+        ]
+        self.assertFalse(dial.Antigravity.read_answer(rows, marker, allow_user_marker=False)['seen'])
+        res = dial.Antigravity.read_answer(rows, marker, allow_user_marker=True)
+        self.assertTrue(res['seen'])
+        self.assertEqual(res['answer'], 'Hydrated and ready.')
+
+    def test_hermes_sqlite_adapter_and_yaml_updater(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h_home = os.path.join(tmp, 'hermes')
+            os.makedirs(h_home, exist_ok=True)
+            db = os.path.join(h_home, 'state.db')
+            con = sqlite3.connect(db)
+            con.execute(
+                'create table sessions (id text, title text, source text, created_source text, cwd text, '
+                'started_at real, last_activity_at real, parent_session_id text, message_count int, '
+                'archived int, hidden int)'
+            )
+            con.execute(
+                'create table messages (id integer primary key autoincrement, session_id text, role text, '
+                'timestamp real, content text, active int)'
+            )
+            con.execute('create table session_turn_leases (session_id text)')
+            now = time.time()
+            con.execute(
+                'insert into sessions values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                ('local-abc123', 'Lab Chat', 'local', 'desktop', tmp, now - 60, now, None, 2, 0, 0),
+            )
+            con.execute('insert into messages (session_id, role, timestamp, content, active) values (?, ?, ?, ?, ?)',
+                        ('local-abc123', 'user', now - 30, 'Check local model', 1))
+            con.execute('insert into messages (session_id, role, timestamp, content, active) values (?, ?, ?, ?, ?)',
+                        ('local-abc123', 'assistant', now - 10, 'Local model is ready', 1))
+            con.execute('insert into session_turn_leases values (?)', ('local-abc123',))
+            con.commit()
+            con.close()
+
+            with mock.patch.dict(os.environ, {'HERMES_HOME': h_home}), mock.patch.object(dial, 'SELF', 'desktop'):
+                adapter = dial.Hermes()
+                listed = adapter.list_all()
+                self.assertEqual(len(listed), 1)
+                self.assertEqual(listed[0]['name'], 'Lab Chat')
+                self.assertEqual(listed[0]['status'], 'busy')
+                self.assertEqual(listed[0]['source'], 'desktop')
+                msgs = adapter.messages(listed[0], tail_bytes=None)
+                self.assertEqual([m['text'] for m in msgs], ['Check local model', 'Local model is ready'])
+
+        # YAML updater preserves comments + sibling MCP server and updates cleanly on rerun
+        sample_yaml = (
+            '# Top comment\n'
+            'mcp_servers:\n'
+            '  local-search:\n'
+            '    command: "C:\\\\Python\\\\python.exe"\n'
+            '    args: ["C:\\\\server.py"]\n'
+            '\n'
+            'display:\n'
+            '  compact: false\n'
+        )
+        updated1, existed1 = dial.update_hermes_yaml(sample_yaml, r'C:\Py\python.exe', r'C:\dial\dial.py')
+        self.assertFalse(existed1)
+        self.assertIn('local-search:', updated1)
+        self.assertIn('session-dial:', updated1)
+        self.assertIn('display:', updated1)
+        self.assertIn('# Top comment', updated1)
+
+        updated2, existed2 = dial.update_hermes_yaml(updated1, r'C:\Py312\python.exe', r'C:\new\dial.py')
+        self.assertTrue(existed2)
+        self.assertEqual(updated2.count('session-dial:'), 1)
+        self.assertIn('C:\\\\new\\\\dial.py', updated2)
+        self.assertIn('local-search:', updated2)
 
 
 if __name__ == '__main__':

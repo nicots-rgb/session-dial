@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/nicots-rgb/session-dial/actions/workflows/tests.yml/badge.svg)](https://github.com/nicots-rgb/session-dial/actions/workflows/tests.yml) [![nicots-rgb/session-dial MCP server](https://glama.ai/mcp/servers/nicots-rgb/session-dial/badges/score.svg)](https://glama.ai/mcp/servers/nicots-rgb/session-dial)
 
-Ask your open **Codex** session to review what **Claude Code** just built, or dial an **Antigravity** session on your other PC, keeping every live chat's local context intact. Built for Windows with Python 3.11+ standard library only and optional peer-to-peer multi-PC routing over Tailscale.
+Ask your open **Codex** session to review what **Claude Code** just built, dial an **Antigravity** or **Hermes** session on your other PC, or spawn a fresh desktop-visible session when existing chats are busy. Built for Windows with Python 3.11+ standard library only and optional peer-to-peer multi-PC routing over Tailscale.
 
 https://github.com/user-attachments/assets/d73726ea-0cb9-4e07-8d4f-72009fb79446
 
@@ -32,7 +32,7 @@ Single-PC mode works immediately with zero extra configuration. Multi-PC mode ov
 
 ## How it works
 
-`dial.py` is a single standard-library Python script that exposes four MCP tools (`list_sessions`, `read_session`, `send_message`, `get_reply`) to whichever desktop apps you have installed.
+`dial.py` is a single standard-library Python script that exposes five MCP tools (`list_sessions`, `read_session`, `send_message`, `start_session`, `get_reply`) to whichever desktop apps you have installed.
 
 ```mermaid
 flowchart LR
@@ -40,40 +40,44 @@ flowchart LR
         CC1["Claude Code"] <-->|MCP stdio| D1["dial.py"]
         CX1["Codex Desktop"] <-->|MCP stdio| D1
         AG1["Antigravity"] <-->|MCP stdio| D1
+        HM1["Hermes"] <-->|MCP stdio| D1
         D1 -->|inbox/outbox plugin| CC1
         D1 -->|codex queue + SQLite| CX1
         D1 -->|agentapi + SQLite| AG1
+        D1 -->|hermes CLI + state.db| HM1
     end
     subgraph PC2["PC 2 (optional, over Tailscale)"]
         TS["tailscale serve :47810"] -->|127.0.0.1:47811| S2["dial.py serve"]
-        S2 <--> APPS2["Claude Code / Codex / Antigravity"]
+        S2 <--> APPS2["Claude Code / Codex / Antigravity / Hermes"]
     end
     D1 -.->|optional multi-PC HTTP over tailnet| TS
 ```
 
-### The four MCP tools
+### The five MCP tools
 
 | Tool | What it does |
 |---|---|
 | `list_sessions` | Searches live sessions across installed apps (and configured peer PCs) by `app`, `machine`, and `query` |
-| `read_session` | Reads recent turns from any session, and lists or opens Antigravity conversation artifacts (`artifact=<name>`) |
-| `send_message` | Delivers a visible, labeled turn into a target session and waits for its final reply |
-| `get_reply` | Continues waiting for or fetches a reply that took longer than the initial wait window |
+| `read_session` | Reads recent turns from any session without waking it, and lists or opens Antigravity conversation artifacts (`artifact=<name>`) |
+| `send_message` | Delivers a visible, labeled turn into a target session (`expect_reply=true` waits and auto-delivers late replies if the wait expires; `expect_reply=false` sends a one-way FYI) |
+| `start_session` | Starts a fresh, desktop-visible session in Claude Code, Codex, Antigravity, or Hermes when existing sessions are busy or a clean chat is requested |
+| `get_reply` | Continues waiting for or fetches a reply sent earlier, including live progress hints while the target is still working |
 
 ### How each app receives messages
 
-| App | Discover | Read | Deliver and collect reply |
+| App | Discover | Read | Deliver, start, and collect reply |
 |---|---|---|---|
-| **Claude Code** (Code tab) | `claude agents --json` | `~/.claude/projects/*/<id>.jsonl` | Writes to `~/.session-dial/claude/<id>/inbox/`. The included MIT Claude Code plugin (`claude-marketplace/`) submits the turn and writes the final answer to `outbox/<id>.json`. |
-| **Codex** (ChatGPT desktop) | `~/.codex/state_*.sqlite` | Thread rollout JSONL | Runs `codex queue --thread <id> --message <text>` and wakes idle threads via `codex://threads/wake/<id>` if needed. Reads the reply on `task_complete`. |
-| **Antigravity** | `~/.gemini/antigravity/conversation_summaries.db` | `brain/<id>/.system_generated/logs/transcript.jsonl` plus artifacts | Calls `language_server.exe agentapi send-message` (resolved from `bin/agentapi.bat`) against the running local hub and extracts the final `PLANNER_RESPONSE`. |
+| **Claude Code** (Code tab) | `claude agents --json` | `~/.claude/projects/*/<id>.jsonl` | Writes to `~/.session-dial/claude/<id>/inbox/`. The included MIT plugin (`claude-marketplace/`) submits the turn and writes the final answer to `outbox/<id>.json`. `start_session` runs the opening turn via `claude -p --session-id` and opens it in Claude Desktop (`claude --desktop --resume`). |
+| **Codex** (ChatGPT desktop) | `~/.codex/state_*.sqlite` | Thread rollout JSONL | Runs `codex queue --thread <id> --message <text> --resume` (with `codex://threads/wake/<id>` fallback). `start_session` runs `codex exec --json` and wakes the thread in Codex Desktop. |
+| **Antigravity** | `~/.gemini/antigravity/conversation_summaries.db` | `brain/<id>/.system_generated/logs/transcript.jsonl` plus artifacts | Calls `language_server.exe agentapi send-message` (or `new-conversation` for `start_session`) against the running local hub and extracts the final `PLANNER_RESPONSE`. |
+| **Hermes** (`v1.0+`) | `state.db` (`%LOCALAPPDATA%\hermes` or `~/.hermes`) | `messages` table in `state.db` | Runs `hermes chat --resume <id> --query-file` (or `--source desktop` for `start_session`) with `--format stream-json`. Supports optional local-backend auto-start and idle unload hooks in `peers.json`. |
 
 ## Requirements
 
 **Required (single-PC mode):**
 - Windows 10 or 11 (tested on Windows 11)
 - Python 3.11+ from [python.org](https://www.python.org/downloads/windows/) (standard library only, zero `pip` installs; uses built-in `tomllib` to validate Codex config edits)
-- Any combination of two or more of **Claude Code**, **Codex (ChatGPT desktop app)**, and **Antigravity** (or one app if you want sessions within it to talk)
+- Any combination of two or more of **Claude Code**, **Codex (ChatGPT desktop app)**, **Antigravity**, and **Hermes** (or one app if you want sessions within it to talk)
 
 **Optional (multi-PC mode):**
 - [Tailscale](https://tailscale.com/) signed in to the same tailnet account on each PC
