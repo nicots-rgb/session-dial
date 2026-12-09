@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -2419,10 +2419,10 @@ def claude_start_main(options) -> None:
     if err_text and ('not logged in' in err_text.lower() or '/login' in err_text.lower()):
         err_text = (f'Claude Code CLI is not signed in ({err_text}). Run `"{options.exe}" auth login` once in a '
                     'terminal to authorize standalone start_session (existing Claude Desktop sessions still work without it).')
-    # Hand the persisted session into Claude Desktop so it stays visible, hydrated, and dialable.
-    if proc.returncode == 0 and not err_text:
+    # Hand the persisted CLI session into Claude Desktop via its native deep link so it imports into the Code tab.
+    if proc.returncode == 0 and not err_text and hasattr(os, 'startfile'):
         try:
-            spawn_detached([options.exe, '--desktop', '--resume', options.session], cwd=folder)
+            os.startfile(f'claude://resume?session={options.session}')
         except OSError:
             pass
     payload = {'status': 'failed' if err_text else 'replied', 'reply': '' if err_text else reply_text,
@@ -2450,9 +2450,11 @@ def codex_start_main(options) -> None:
         cmd += ['--model', options.model]
     cmd.append('-')
     tid, last_msg, err_text = None, '', None
+    env = dict(os.environ, CODEX_INTERNAL_ORIGINATOR_OVERRIDE='Codex Desktop')
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding='utf-8', errors='replace', cwd=folder, creationflags=NO_WINDOW)
+                                text=True, encoding='utf-8', errors='replace', cwd=folder, env=env,
+                                creationflags=NO_WINDOW)
         assert proc.stdin and proc.stdout
         proc.stdin.write(prompt)
         proc.stdin.close()
@@ -2483,7 +2485,7 @@ def codex_start_main(options) -> None:
         err_text = str(e)
     if tid and hasattr(os, 'startfile') and not err_text:
         try:
-            os.startfile(f'codex://threads/wake/{tid}')
+            os.startfile(f'codex://threads/{tid}')
         except OSError:
             pass
     payload = {'status': 'failed' if err_text else 'replied', 'reply': '' if err_text else last_msg}
