@@ -878,6 +878,34 @@ class TestV11Features(unittest.TestCase):
         self.assertIn('C:\\\\new\\\\dial.py', updated2)
         self.assertIn('local-search:', updated2)
 
+    def test_headless_claude_and_codex_exec_resume_routing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(dial, 'DATA', tmp), \
+                 mock.patch.object(dial, 'HOME', tmp), \
+                 mock.patch.object(dial, 'SELF', 'desktop'), \
+                 mock.patch.object(dial, 'spawn_detached') as spawned:
+                c = dial.Claude()
+                c._record_headless('11111111-1111-1111-1111-111111111111', 'Headless Worker', tmp)
+                with mock.patch.object(c, 'exe', return_value='claude.exe'):
+                    msg = {'id': 'desktop-1234567890'}
+                    c.send({'id': '11111111-1111-1111-1111-111111111111', 'headless': True, 'folder': tmp}, 'Turn 2', msg)
+                    spawned.assert_called_once()
+                    args = spawned.call_args[0][0]
+                    self.assertIn('claude-start', args)
+                    self.assertIn('--resume', args)
+                    self.assertTrue(msg.get('start_result_path'))
+
+                spawned.reset_mock()
+                cx = dial.Codex()
+                with mock.patch.object(cx, 'exe', return_value='codex.exe'):
+                    msg2 = {'id': 'desktop-abcdef1234'}
+                    cx.send({'id': 'thread-exec-1', 'source': 'exec', 'folder': tmp}, 'Turn 2', msg2)
+                    spawned.assert_called_once()
+                    args2 = spawned.call_args[0][0]
+                    self.assertIn('codex-start', args2)
+                    self.assertIn('--resume', args2)
+                    self.assertIn('thread-exec-1', args2)
+
 
 if __name__ == '__main__':
     unittest.main()

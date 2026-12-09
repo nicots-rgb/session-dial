@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.2'
+VERSION = '1.1.3'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -365,6 +365,22 @@ class Claude:
         hits = glob.glob(os.path.join(HOME, '.claude', 'projects', '*', sid + '.jsonl'))
         return max(hits, key=os.path.getmtime) if hits else None
 
+    def _headless_path(self) -> str:
+        return os.path.join(DATA, 'headless-claude.json')
+
+    def _load_headless(self) -> list[dict]:
+        try:
+            with open(self._headless_path(), encoding='utf-8') as f:
+                rows = json.load(f)
+            return rows if isinstance(rows, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _record_headless(self, sid: str, name: str, folder: str) -> None:
+        rows = [r for r in self._load_headless() if isinstance(r, dict) and r.get('id') != sid]
+        rows.insert(0, {'id': sid, 'name': name, 'folder': folder, 'created': iso(time.time())})
+        _write_json_atomic(self._headless_path(), rows[:50])
+
     def list_all(self) -> list[dict]:
         out = run([self.exe(), 'agents', '--json'], timeout=40)
         try:
@@ -372,16 +388,31 @@ class Claude:
         except ValueError:
             raise BridgeError('`claude agents --json` failed: ' + clip((out.stderr or out.stdout).strip(), 300))
         records = []
+        seen_ids: set[str] = set()
         for row in rows:
             sid = row.get('sessionId')
             if not sid:
                 continue
+            seen_ids.add(sid)
             path = self.transcript(sid)
             records.append({
                 'app': 'claude', 'machine': SELF, 'id': sid, 'name': row.get('name') or '',
                 'status': row.get('status'), 'folder': row.get('cwd'),
                 'updated': iso(os.path.getmtime(path)) if path else iso((row.get('startedAt') or 0) / 1000),
                 'bridge_ready': self.is_ready(sid),
+            })
+        for h in self._load_headless():
+            sid = h.get('id')
+            if not sid or sid in seen_ids:
+                continue
+            path = self.transcript(sid)
+            if not path:
+                continue
+            records.append({
+                'app': 'claude', 'machine': SELF, 'id': sid, 'name': h.get('name') or f'Claude ({sid[:8]})',
+                'status': 'idle', 'folder': h.get('folder'),
+                'updated': iso(os.path.getmtime(path)),
+                'bridge_ready': True, 'headless': True,
             })
         return records
 
@@ -438,6 +469,19 @@ class Claude:
         sid = record['id']
         if APP == 'claude' and sid == os.environ.get('CLAUDE_CODE_SESSION_ID'):
             raise BridgeError('That is the session you are running in. Pick another session.')
+        if record.get('headless') and not self.is_ready(sid):
+            starts_dir = os.path.join(DATA, 'starts')
+            os.makedirs(starts_dir, exist_ok=True)
+            prompt_path = os.path.join(starts_dir, msg['id'] + '.prompt.txt')
+            result_path = os.path.join(starts_dir, msg['id'] + '.json')
+            with open(prompt_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            msg['start_result_path'] = result_path
+            folder = record.get('folder') if (record.get('folder') and os.path.isdir(record['folder'])) else HOME
+            spawn_detached([sys.executable, SCRIPT, 'claude-start', '--msg-id', msg['id'], '--session', sid,
+                            '--resume', '--prompt-file', prompt_path, '--result-file', result_path,
+                            '--folder', folder, '--exe', self.exe()])
+            return
         self._sweep(self.session_dir(sid))
         inbox = os.path.join(self.session_dir(sid), 'inbox')
         os.makedirs(inbox, exist_ok=True)
@@ -507,6 +551,7 @@ class Claude:
         msg['session_id'] = sid
         msg['session_name'] = title or clip(prompt.splitlines()[0] if prompt else 'New Claude session', 60)
         msg['start_result_path'] = result_path
+        self._record_headless(sid, msg['session_name'], folder)
         cmd = [sys.executable, SCRIPT, 'claude-start', '--msg-id', msg['id'], '--session', sid,
                '--prompt-file', prompt_path, '--result-file', result_path, '--folder', folder, '--exe', exe]
         if title:
@@ -573,7 +618,7 @@ class Codex:
                 'name': (name or title or clip(first, 60) or '(untitled)').strip(),
                 'status': None, 'folder': clean_path(cwd), 'updated': iso(updated),
                 'preview': clip((first or '').strip().replace('\n', ' '), 120),
-                'rollout': clean_path(rollout), 'subagent': is_subagent,
+                'rollout': clean_path(rollout), 'source': source, 'subagent': is_subagent,
             })
         return records
 
@@ -623,6 +668,19 @@ class Codex:
         return []
 
     def send(self, record: dict, text: str, msg: dict) -> None:
+        if record.get('source') == 'exec':
+            starts_dir = os.path.join(DATA, 'starts')
+            os.makedirs(starts_dir, exist_ok=True)
+            prompt_path = os.path.join(starts_dir, msg['id'] + '.prompt.txt')
+            result_path = os.path.join(starts_dir, msg['id'] + '.json')
+            with open(prompt_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            msg['start_result_path'] = result_path
+            folder = record.get('folder') if (record.get('folder') and os.path.isdir(record['folder'])) else HOME
+            spawn_detached([sys.executable, SCRIPT, 'codex-start', '--msg-id', msg['id'], '--resume', record['id'],
+                            '--prompt-file', prompt_path, '--result-file', result_path,
+                            '--folder', folder, '--exe', self.exe()])
+            return
         rollout = record.get('rollout')
         msg['rollout'] = rollout
         msg['offset'] = os.path.getsize(rollout) if rollout and os.path.exists(rollout) else 0
@@ -2383,16 +2441,19 @@ def hermes_idle_watch_main() -> None:
 
 
 def claude_start_main(options) -> None:
-    """Run opening turn for a brand-new Claude session, then open it in Claude Desktop Code tab."""
+    """Run opening or resumed headless turn for a Claude session via `claude -p`."""
     try:
         with open(options.prompt_file, encoding='utf-8') as f:
             prompt = f.read()
     except OSError as e:
         _write_json_atomic(options.result_file, {'status': 'failed', 'reply': '', 'error': f'Prompt read failed: {e}'})
         return
-    cmd = [options.exe, '-p', '--session-id', options.session, '--output-format', 'json']
-    if options.title:
-        cmd += ['--name', options.title]
+    if getattr(options, 'resume', False):
+        cmd = [options.exe, '-p', '--resume', options.session, '--output-format', 'json']
+    else:
+        cmd = [options.exe, '-p', '--session-id', options.session, '--output-format', 'json']
+        if options.title:
+            cmd += ['--name', options.title]
     if options.model:
         cmd += ['--model', options.model]
     folder = options.folder if (options.folder and os.path.isdir(options.folder)) else HOME
@@ -2437,7 +2498,7 @@ def claude_start_main(options) -> None:
 
 
 def codex_start_main(options) -> None:
-    """Run opening turn for a brand-new Codex thread via `codex exec --json`, then wake it in Codex Desktop."""
+    """Run opening or resumed headless Codex thread via `codex exec` / `codex exec resume`."""
     try:
         with open(options.prompt_file, encoding='utf-8') as f:
             prompt = f.read()
@@ -2445,11 +2506,18 @@ def codex_start_main(options) -> None:
         _write_json_atomic(options.result_file, {'status': 'failed', 'reply': '', 'error': f'Prompt read failed: {e}'})
         return
     folder = options.folder if (options.folder and os.path.isdir(options.folder)) else HOME
-    cmd = [options.exe, 'exec', '--cd', folder, '--skip-git-repo-check', '--json']
-    if options.model:
-        cmd += ['--model', options.model]
-    cmd.append('-')
-    tid, last_msg, err_text = None, '', None
+    resume_id = getattr(options, 'resume', '') or ''
+    if resume_id:
+        cmd = [options.exe, 'exec', 'resume', '--skip-git-repo-check', '--json']
+        if options.model:
+            cmd += ['--model', options.model]
+        cmd += [resume_id, '-']
+    else:
+        cmd = [options.exe, 'exec', '--cd', folder, '--skip-git-repo-check', '--json']
+        if options.model:
+            cmd += ['--model', options.model]
+        cmd.append('-')
+    tid, last_msg, err_text = (resume_id or None), '', None
     env = dict(os.environ, CODEX_INTERNAL_ORIGINATOR_OVERRIDE='Codex Desktop')
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -3236,6 +3304,7 @@ def main() -> None:
     cl_start = sub.add_parser('claude-start', help=argparse.SUPPRESS)
     cl_start.add_argument('--msg-id', required=True)
     cl_start.add_argument('--session', required=True)
+    cl_start.add_argument('--resume', action='store_true')
     cl_start.add_argument('--prompt-file', required=True)
     cl_start.add_argument('--result-file', required=True)
     cl_start.add_argument('--folder', default='')
@@ -3244,6 +3313,7 @@ def main() -> None:
     cl_start.add_argument('--exe', required=True)
     cx_start = sub.add_parser('codex-start', help=argparse.SUPPRESS)
     cx_start.add_argument('--msg-id', required=True)
+    cx_start.add_argument('--resume', default='')
     cx_start.add_argument('--prompt-file', required=True)
     cx_start.add_argument('--result-file', required=True)
     cx_start.add_argument('--meta-file', default='')
