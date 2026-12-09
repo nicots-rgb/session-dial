@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -2416,6 +2416,9 @@ def claude_start_main(options) -> None:
         reply_text = (proc.stdout or '').strip()
         if proc.returncode != 0:
             err_text = clip((proc.stderr or proc.stdout).strip(), 600)
+    if err_text and ('not logged in' in err_text.lower() or '/login' in err_text.lower()):
+        err_text = (f'Claude Code CLI is not signed in ({err_text}). Run `"{options.exe}" auth login` once in a '
+                    'terminal to authorize standalone start_session (existing Claude Desktop sessions still work without it).')
     # Hand the persisted session into Claude Desktop so it stays visible, hydrated, and dialable.
     if proc.returncode == 0 and not err_text:
         try:
@@ -2442,7 +2445,7 @@ def codex_start_main(options) -> None:
         _write_json_atomic(options.result_file, {'status': 'failed', 'reply': '', 'error': f'Prompt read failed: {e}'})
         return
     folder = options.folder if (options.folder and os.path.isdir(options.folder)) else HOME
-    cmd = [options.exe, 'exec', '--cd', folder, '--json']
+    cmd = [options.exe, 'exec', '--cd', folder, '--skip-git-repo-check', '--json']
     if options.model:
         cmd += ['--model', options.model]
     cmd.append('-')
