@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.3'
+VERSION = '1.1.4'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -1004,7 +1004,21 @@ class Antigravity:
             pass
         if out.returncode != 0 or not isinstance(reply, dict) or 'error' in reply:
             raise BridgeError('Antigravity refused new-conversation: ' + clip((out.stdout or out.stderr).strip(), 400))
-        cid = reply.get('conversationId') or reply.get('conversation_id') or reply.get('id')
+        nested = (reply.get('response') or {}).get('newConversation') if isinstance(reply.get('response'), dict) else None
+        if not isinstance(nested, dict):
+            nested = {}
+        cid = (reply.get('conversationId') or reply.get('conversation_id') or reply.get('id')
+               or nested.get('conversationId') or nested.get('conversation_id') or nested.get('id'))
+        if not cid:
+            # Fallback: look up the newly created conversation by exact title in conversation_summaries.db
+            for _ in range(8):
+                for rec in self.list_all()[:10]:
+                    if title and rec.get('name') == title:
+                        cid = rec['id']
+                        break
+                if cid:
+                    break
+                time.sleep(0.5)
         if not cid:
             raise BridgeError('Antigravity new-conversation returned no conversation id: ' + clip(out.stdout.strip(), 300))
         msg['session_id'] = str(cid)
