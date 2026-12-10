@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.7'
+VERSION = '1.2.0'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -376,9 +376,15 @@ class Claude:
         except (OSError, ValueError):
             return []
 
-    def _record_headless(self, sid: str, name: str, folder: str) -> None:
+    def _record_headless(self, sid: str, name: str, folder: str,
+                         model: str | None = None, effort: str | None = None) -> None:
         rows = [r for r in self._load_headless() if isinstance(r, dict) and r.get('id') != sid]
-        rows.insert(0, {'id': sid, 'name': name, 'folder': folder, 'created': iso(time.time())})
+        entry = {'id': sid, 'name': name, 'folder': folder, 'created': iso(time.time())}
+        if model:
+            entry['model'] = model
+        if effort:
+            entry['effort'] = effort
+        rows.insert(0, entry)
         _write_json_atomic(self._headless_path(), rows[:50])
 
     def list_all(self) -> list[dict]:
@@ -469,8 +475,8 @@ class Claude:
         sid = record['id']
         if APP == 'claude' and sid == os.environ.get('CLAUDE_CODE_SESSION_ID'):
             raise BridgeError('That is the session you are running in. Pick another session.')
-        headless_ids = {h.get('id') for h in self._load_headless() if isinstance(h, dict)}
-        if record.get('headless') or sid in headless_ids:
+        headless_map = {h.get('id'): h for h in self._load_headless() if isinstance(h, dict) and h.get('id')}
+        if record.get('headless') or sid in headless_map:
             starts_dir = os.path.join(DATA, 'starts')
             os.makedirs(starts_dir, exist_ok=True)
             prompt_path = os.path.join(starts_dir, msg['id'] + '.prompt.txt')
@@ -479,9 +485,15 @@ class Claude:
                 f.write(text)
             msg['start_result_path'] = result_path
             folder = record.get('folder') if (record.get('folder') and os.path.isdir(record['folder'])) else HOME
-            spawn_detached([sys.executable, SCRIPT, 'claude-start', '--msg-id', msg['id'], '--session', sid,
-                            '--resume', '--prompt-file', prompt_path, '--result-file', result_path,
-                            '--folder', folder, '--exe', self.exe()])
+            hmeta = headless_map.get(sid) or {}
+            cmd = [sys.executable, SCRIPT, 'claude-start', '--msg-id', msg['id'], '--session', sid,
+                   '--resume', '--prompt-file', prompt_path, '--result-file', result_path,
+                   '--folder', folder, '--exe', self.exe()]
+            if hmeta.get('model'):
+                cmd += ['--model', str(hmeta['model'])]
+            if hmeta.get('effort'):
+                cmd += ['--effort', str(hmeta['effort'])]
+            spawn_detached(cmd)
             return
         self._sweep(self.session_dir(sid))
         inbox = os.path.join(self.session_dir(sid), 'inbox')
@@ -540,7 +552,8 @@ class Claude:
                 break
         return {'elapsed_seconds': elapsed, 'last_activity_seconds_ago': age, 'activity_hint': hint}
 
-    def start(self, prompt: str, folder: str, title: str | None, model: str | None, msg: dict) -> dict:
+    def start(self, prompt: str, folder: str, title: str | None, model: str | None,
+              effort: str | None, msg: dict) -> dict:
         sid = str(uuid.uuid4())
         exe = self.exe()
         starts_dir = os.path.join(DATA, 'starts')
@@ -552,13 +565,15 @@ class Claude:
         msg['session_id'] = sid
         msg['session_name'] = title or clip(prompt.splitlines()[0] if prompt else 'New Claude session', 60)
         msg['start_result_path'] = result_path
-        self._record_headless(sid, msg['session_name'], folder)
+        self._record_headless(sid, msg['session_name'], folder, model=model, effort=effort)
         cmd = [sys.executable, SCRIPT, 'claude-start', '--msg-id', msg['id'], '--session', sid,
                '--prompt-file', prompt_path, '--result-file', result_path, '--folder', folder, '--exe', exe]
         if title:
             cmd += ['--title', title]
         if model:
             cmd += ['--model', model]
+        if effort:
+            cmd += ['--effort', effort]
         spawn_detached(cmd)
         return {'id': sid, 'name': msg['session_name']}
 
@@ -668,6 +683,29 @@ class Codex:
     def artifacts(self, record: dict) -> list[str]:
         return []
 
+    def _headless_path(self) -> str:
+        return os.path.join(DATA, 'headless-codex.json')
+
+    def _load_headless(self) -> list[dict]:
+        try:
+            with open(self._headless_path(), encoding='utf-8') as f:
+                rows = json.load(f)
+            return rows if isinstance(rows, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _record_headless(self, sid: str, model: str | None = None, effort: str | None = None) -> None:
+        if not sid or sid == 'pending':
+            return
+        rows = [r for r in self._load_headless() if isinstance(r, dict) and r.get('id') != sid]
+        entry = {'id': sid, 'created': iso(time.time())}
+        if model:
+            entry['model'] = model
+        if effort:
+            entry['effort'] = effort
+        rows.insert(0, entry)
+        _write_json_atomic(self._headless_path(), rows[:50])
+
     def send(self, record: dict, text: str, msg: dict) -> None:
         if record.get('source') == 'exec':
             starts_dir = os.path.join(DATA, 'starts')
@@ -678,9 +716,16 @@ class Codex:
                 f.write(text)
             msg['start_result_path'] = result_path
             folder = record.get('folder') if (record.get('folder') and os.path.isdir(record['folder'])) else HOME
-            spawn_detached([sys.executable, SCRIPT, 'codex-start', '--msg-id', msg['id'], '--resume', record['id'],
-                            '--prompt-file', prompt_path, '--result-file', result_path,
-                            '--folder', folder, '--exe', self.exe()])
+            headless_map = {h.get('id'): h for h in self._load_headless() if isinstance(h, dict) and h.get('id')}
+            hmeta = headless_map.get(record['id']) or {}
+            cmd = [sys.executable, SCRIPT, 'codex-start', '--msg-id', msg['id'], '--resume', record['id'],
+                   '--prompt-file', prompt_path, '--result-file', result_path,
+                   '--folder', folder, '--exe', self.exe()]
+            if hmeta.get('model'):
+                cmd += ['--model', str(hmeta['model'])]
+            if hmeta.get('effort'):
+                cmd += ['--effort', str(hmeta['effort'])]
+            spawn_detached(cmd)
             return
         rollout = record.get('rollout')
         msg['rollout'] = rollout
@@ -746,7 +791,8 @@ class Codex:
         hint = 'working' if age < 25 else ('thinking or waiting on tool' if age < 90 else 'quiet (check Codex)')
         return {'elapsed_seconds': elapsed, 'last_activity_seconds_ago': age, 'activity_hint': hint}
 
-    def start(self, prompt: str, folder: str, title: str | None, model: str | None, msg: dict) -> dict:
+    def start(self, prompt: str, folder: str, title: str | None, model: str | None,
+              effort: str | None, msg: dict) -> dict:
         exe = self.exe()
         starts_dir = os.path.join(DATA, 'starts')
         os.makedirs(starts_dir, exist_ok=True)
@@ -763,6 +809,8 @@ class Codex:
                '--result-file', result_path, '--meta-file', meta_path, '--folder', folder, '--exe', exe]
         if model:
             cmd += ['--model', model]
+        if effort:
+            cmd += ['--effort', effort]
         spawn_detached(cmd)
         # Wait briefly (up to 6s) for thread.started to publish the real thread_id.
         deadline = time.time() + 6.0
@@ -777,6 +825,8 @@ class Codex:
                 except (OSError, ValueError):
                     pass
             time.sleep(0.25)
+        if msg['session_id'] != 'pending' and (model or effort):
+            self._record_headless(msg['session_id'], model=model, effort=effort)
         return {'id': msg['session_id'], 'name': msg['session_name']}
 
 
@@ -986,7 +1036,11 @@ class Antigravity:
             'waiting on approval or subagent' if st == 'running' else (st or 'working'))
         return {'elapsed_seconds': elapsed, 'last_activity_seconds_ago': age, 'activity_hint': hint}
 
-    def start(self, prompt: str, folder: str, title: str | None, model: str | None, msg: dict) -> dict:
+    def start(self, prompt: str, folder: str, title: str | None, model: str | None,
+              effort: str | None, msg: dict) -> dict:
+        if effort:
+            msg['effort_note'] = ('Antigravity encodes reasoning effort inside the model ID '
+                                  '(e.g., pro, flash, gemini-3.8-flash-high); ignored separate effort parameter.')
         hub = self.hub()
         env = dict(os.environ, ANTIGRAVITY_LS_ADDRESS=f"127.0.0.1:{hub['httpPort']}",
                    ANTIGRAVITY_CSRF_TOKEN=hub['csrfToken'])
@@ -1274,7 +1328,11 @@ class Hermes:
         elapsed = int(max(0, time.time() - float(msg.get('sent_ts') or time.time())))
         return {'elapsed_seconds': elapsed, 'activity_hint': 'running Hermes turn'}
 
-    def start(self, prompt: str, folder: str, title: str | None, model: str | None, msg: dict) -> dict:
+    def start(self, prompt: str, folder: str, title: str | None, model: str | None,
+              effort: str | None, msg: dict) -> dict:
+        if effort:
+            msg['effort_note'] = ('Hermes inherits reasoning settings from its active profile/backend; '
+                                  'ignored separate effort parameter.')
         self._ensure_backend()
         hermes_dir = os.path.join(DATA, 'hermes')
         os.makedirs(hermes_dir, exist_ok=True)
@@ -1666,6 +1724,8 @@ def wait_for(adapter, msg: dict, wait_seconds) -> dict:
                   'expect_reply': False, **result}
         if msg.get('warning') and result['status'] == 'queued':
             answer['warning'] = msg['warning']
+        if msg.get('effort_note'):
+            answer['note'] = msg['effort_note']
         return answer
 
     msg['caller_waiting'] = True
@@ -1708,6 +1768,8 @@ def wait_for(adapter, msg: dict, wait_seconds) -> dict:
                      if msg.get('from_app') and msg.get('from_session') else '')
         answer['note'] = ('No reply yet' + (' (the session has the message)' if result['status'] == 'delivered' else '')
                           + '. Call get_reply with this message_id to keep waiting.' + late_note)
+    if msg.get('effort_note'):
+        answer['note'] = (answer['note'] + ' ' + msg['effort_note']) if answer.get('note') else msg['effort_note']
     return answer
 
 
@@ -1884,6 +1946,10 @@ def tool_start_session(args: dict) -> dict:
         folder = HOME
     title = str(args.get('title') or '').strip() or None
     model = str(args.get('model') or '').strip() or None
+    effort_raw = str(args.get('effort') or '').strip().lower() or None
+    if effort_raw and not re.match(r'^[a-z0-9_.-]{1,32}$', effort_raw):
+        raise BridgeError("Invalid effort value. Use a short tier name like 'low', 'medium', 'high', 'max', or 'xhigh'.")
+    effort = effort_raw
     prefix = sanitize_machine_name(SELF)
     mid = f'{prefix}-{uuid.uuid4().hex[:10]}'
     reserve_start_slot(adapter.app, mid)
@@ -1897,7 +1963,7 @@ def tool_start_session(args: dict) -> dict:
            'expect_reply': expect_reply, 'is_late_reply': False, 'started_new': True,
            'from_app': from_meta.get('app'), 'from_machine': from_meta.get('machine'),
            'from_session': from_meta.get('session_id'), 'caller_waiting': False, 'late_delivered': False}
-    adapter.start(wrapped, folder, title, model, msg)
+    adapter.start(wrapped, folder, title, model, effort, msg)
     save_message(msg)
     return wait_for(adapter, msg, wait)
 
@@ -2037,6 +2103,9 @@ def tool_specs() -> list[dict]:
                 'folder': {'type': 'string', 'description': 'Working directory for the new session (must exist on target PC).'},
                 'title': {'type': 'string', 'description': 'Optional display name / title for the new session.'},
                 'model': {'type': 'string', 'description': 'Optional model override supported by that app.'},
+                'effort': {'type': 'string', 'description': ('Optional reasoning effort level (sticky across resumed turns): '
+                                                             'Claude accepts low/medium/high/max; Codex accepts low/medium/high/xhigh. '
+                                                             'Antigravity encodes effort inside model (e.g. flash, pro).')},
                 'wait_seconds': {'type': 'integer', 'description': wait_desc},
                 'expect_reply': {'type': 'boolean', 'description': 'Default true. Set false to launch and return immediately.'},
                 'from_name': {'type': 'string', 'description': 'Your own session name, so the new session knows who started it.'},
@@ -2471,6 +2540,8 @@ def claude_start_main(options) -> None:
             cmd += ['--name', options.title]
     if options.model:
         cmd += ['--model', options.model]
+    if getattr(options, 'effort', ''):
+        cmd += ['--effort', options.effort]
     folder = options.folder if (options.folder and os.path.isdir(options.folder)) else HOME
     use_positional = len(prompt) <= 28_000
     if use_positional:
@@ -2531,11 +2602,15 @@ def codex_start_main(options) -> None:
         cmd = [options.exe, 'exec', 'resume', '--skip-git-repo-check', '--json']
         if options.model:
             cmd += ['--model', options.model]
+        if getattr(options, 'effort', ''):
+            cmd += ['-c', f'model_reasoning_effort={options.effort}']
         cmd += [resume_id, '-']
     else:
         cmd = [options.exe, 'exec', '--cd', folder, '--skip-git-repo-check', '--json']
         if options.model:
             cmd += ['--model', options.model]
+        if getattr(options, 'effort', ''):
+            cmd += ['-c', f'model_reasoning_effort={options.effort}']
         cmd.append('-')
     tid, last_msg, err_text = (resume_id or None), '', None
     env = dict(os.environ, CODEX_INTERNAL_ORIGINATOR_OVERRIDE='Codex Desktop')
@@ -2559,6 +2634,9 @@ def codex_start_main(options) -> None:
                 tid = str(ev['thread_id'])
                 if options.meta_file:
                     _write_json_atomic(options.meta_file, {'session_id': tid})
+                if not resume_id and (options.model or getattr(options, 'effort', '')):
+                    Codex()._record_headless(tid, model=options.model or None,
+                                             effort=getattr(options, 'effort', '') or None)
             elif etype == 'item.completed':
                 item = ev.get('item') or {}
                 if item.get('type') == 'agent_message' and item.get('text'):
@@ -3330,6 +3408,7 @@ def main() -> None:
     cl_start.add_argument('--folder', default='')
     cl_start.add_argument('--title', default='')
     cl_start.add_argument('--model', default='')
+    cl_start.add_argument('--effort', default='')
     cl_start.add_argument('--exe', required=True)
     cx_start = sub.add_parser('codex-start', help=argparse.SUPPRESS)
     cx_start.add_argument('--msg-id', required=True)
@@ -3339,6 +3418,7 @@ def main() -> None:
     cx_start.add_argument('--meta-file', default='')
     cx_start.add_argument('--folder', default='')
     cx_start.add_argument('--model', default='')
+    cx_start.add_argument('--effort', default='')
     cx_start.add_argument('--exe', required=True)
     hm_run = sub.add_parser('hermes-run', help=argparse.SUPPRESS)
     hm_run.add_argument('--msg-id', required=True)

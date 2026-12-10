@@ -60,7 +60,7 @@ flowchart LR
 | `list_sessions` | Searches live sessions across installed apps (and configured peer PCs) by `app`, `machine`, and `query` |
 | `read_session` | Reads recent turns from any session without waking it, and lists or opens Antigravity conversation artifacts (`artifact=<name>`) |
 | `send_message` | Delivers a visible, labeled turn into a target session (`expect_reply=true` waits and auto-delivers late replies if the wait expires; `expect_reply=false` sends a one-way FYI) |
-| `start_session` | Starts a fresh, desktop-visible session in Claude Code, Codex, Antigravity, or Hermes when existing sessions are busy or a clean chat is requested |
+| `start_session` | Starts a fresh session in Claude Code, Codex, Antigravity, or Hermes with optional `model` and reasoning `effort` overrides (persisted across resumed turns) |
 | `get_reply` | Continues waiting for or fetches a reply sent earlier, including live progress hints while the target is still working |
 
 ### How each app receives messages

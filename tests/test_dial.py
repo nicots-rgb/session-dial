@@ -906,6 +906,56 @@ class TestV11Features(unittest.TestCase):
                     self.assertIn('--resume', args2)
                     self.assertIn('thread-exec-1', args2)
 
+    def test_effort_schema_validation_and_sticky_headless_resume(self):
+        # 1. MCP schema exposes effort on start_session
+        specs = {t['name']: t for t in dial.tool_specs()}
+        start_props = specs['start_session']['inputSchema']['properties']
+        self.assertIn('effort', start_props)
+        self.assertIn('model', start_props)
+
+        # 2. Invalid effort value is rejected cleanly
+        with self.assertRaises(dial.BridgeError):
+            dial.tool_start_session({'app': 'claude', 'prompt': 'hi', 'effort': 'bad;rm -rf'})
+
+        # 3. Claude & Codex persist model + effort on start and replay them on resume
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(dial, 'DATA', tmp), \
+                 mock.patch.object(dial, 'HOME', tmp), \
+                 mock.patch.object(dial, 'SELF', 'desktop'), \
+                 mock.patch.object(dial, 'spawn_detached') as spawned:
+                c = dial.Claude()
+                with mock.patch.object(c, 'exe', return_value='claude.exe'):
+                    msg1 = {'id': 'desktop-1111111111'}
+                    rec = c.start('Turn 1', tmp, 'Effort Test', 'sonnet', 'low', msg1)
+                    start_cmd = spawned.call_args[0][0]
+                    self.assertIn('--model', start_cmd)
+                    self.assertIn('sonnet', start_cmd)
+                    self.assertIn('--effort', start_cmd)
+                    self.assertIn('low', start_cmd)
+
+                    spawned.reset_mock()
+                    msg2 = {'id': 'desktop-2222222222'}
+                    c.send({'id': rec['id'], 'headless': True, 'folder': tmp}, 'Turn 2', msg2)
+                    resume_cmd = spawned.call_args[0][0]
+                    self.assertIn('--resume', resume_cmd)
+                    self.assertIn('--model', resume_cmd)
+                    self.assertIn('sonnet', resume_cmd)
+                    self.assertIn('--effort', resume_cmd)
+                    self.assertIn('low', resume_cmd)
+
+                spawned.reset_mock()
+                cx = dial.Codex()
+                cx._record_headless('thread-effort-1', model='gpt-5.4-mini', effort='low')
+                with mock.patch.object(cx, 'exe', return_value='codex.exe'):
+                    msg3 = {'id': 'desktop-3333333333'}
+                    cx.send({'id': 'thread-effort-1', 'source': 'exec', 'folder': tmp}, 'Turn 2', msg3)
+                    cx_resume = spawned.call_args[0][0]
+                    self.assertIn('--resume', cx_resume)
+                    self.assertIn('--model', cx_resume)
+                    self.assertIn('gpt-5.4-mini', cx_resume)
+                    self.assertIn('--effort', cx_resume)
+                    self.assertIn('low', cx_resume)
+
 
 if __name__ == '__main__':
     unittest.main()
