@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.4'
+VERSION = '1.1.5'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -52,7 +52,7 @@ NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 APP = 'shell'  # which app this process serves; set by `mcp --app` or `call --app`
 MAX_PER_TARGET_PER_HOUR = 30
 MAX_PER_HOUR = 120
-MAX_STARTS_PER_HOUR = 10
+MAX_STARTS_PER_HOUR = 24
 LATE_REPLY_MAX_AGE = 1800       # seconds to watch an uncollected expect_reply message
 MARKER_PREFIX = '[session-dial message'
 MARKER_FORMAT = '[session-dial message {}]'
@@ -2471,8 +2471,13 @@ def claude_start_main(options) -> None:
     if options.model:
         cmd += ['--model', options.model]
     folder = options.folder if (options.folder and os.path.isdir(options.folder)) else HOME
+    use_positional = len(prompt) <= 28_000
+    if use_positional:
+        cmd.append(prompt)
     try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding='utf-8',
+        proc = subprocess.run(cmd, input=None if use_positional else prompt,
+                              stdin=subprocess.DEVNULL if use_positional else None,
+                              capture_output=True, text=True, encoding='utf-8',
                               errors='replace', timeout=1800, cwd=folder, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
         _write_json_atomic(options.result_file, {'status': 'failed', 'reply': '', 'error': 'Claude start turn timed out.'})
@@ -2494,8 +2499,8 @@ def claude_start_main(options) -> None:
     if err_text and ('not logged in' in err_text.lower() or '/login' in err_text.lower()):
         err_text = (f'Claude Code CLI is not signed in ({err_text}). Run `"{options.exe}" auth login` once in a '
                     'terminal to authorize standalone start_session (existing Claude Desktop sessions still work without it).')
-    # Hand the persisted CLI session into Claude Desktop via its native deep link so it imports into the Code tab.
-    if proc.returncode == 0 and not err_text and hasattr(os, 'startfile'):
+    # Hand the persisted CLI session into Claude Desktop on initial creation only.
+    if not getattr(options, 'resume', False) and proc.returncode == 0 and not err_text and hasattr(os, 'startfile'):
         try:
             os.startfile(f'claude://resume?session={options.session}')
         except OSError:
