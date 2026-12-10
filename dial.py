@@ -35,7 +35,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 
-VERSION = '1.1.6'
+VERSION = '1.1.7'
 HOME = os.path.expanduser('~')
 # SESSION_DIAL_DATA is for automated tests only: the Claude Code inbox plugin cannot read
 # environment variables and always watches ~/.session-dial.
@@ -470,7 +470,7 @@ class Claude:
         if APP == 'claude' and sid == os.environ.get('CLAUDE_CODE_SESSION_ID'):
             raise BridgeError('That is the session you are running in. Pick another session.')
         headless_ids = {h.get('id') for h in self._load_headless() if isinstance(h, dict)}
-        if (record.get('headless') or sid in headless_ids) and not self.is_ready(sid):
+        if record.get('headless') or sid in headless_ids:
             starts_dir = os.path.join(DATA, 'starts')
             os.makedirs(starts_dir, exist_ok=True)
             prompt_path = os.path.join(starts_dir, msg['id'] + '.prompt.txt')
